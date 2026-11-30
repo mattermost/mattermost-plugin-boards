@@ -201,21 +201,22 @@ func (a *App) importArchive(r io.Reader, opt model.ImportArchiveOptions) error {
 	}
 }
 
-// removeBlocksWithInvalidParent drops blocks with an invalid parent, and their
-// descendants in bab, so the rest of the archive can still be imported.
-func (a *App) removeBlocksWithInvalidParent(bab *model.BoardsAndBlocks) error {
-	invalid, err := a.blocksWithInvalidParent(bab)
-	if err != nil {
-		return err
-	}
-	if len(invalid) == 0 {
-		return nil
-	}
-
-	removed := make(map[string]bool, len(invalid))
-	for _, block := range invalid {
+// resolveArchiveBlockParents points views and cards whose parent is not in the
+// archive at their board, and drops other such blocks and their descendants, so
+// the rest of the archive can still be imported.
+func (a *App) resolveArchiveBlockParents(bab *model.BoardsAndBlocks) {
+	removed := make(map[string]bool)
+	for _, block := range blocksWithUnresolvedParent(bab) {
+		if block.Type == model.TypeView || block.Type == model.TypeCard {
+			block.ParentID = block.BoardID
+			continue
+		}
 		removed[block.ID] = true
 	}
+	if len(removed) == 0 {
+		return
+	}
+
 	for changed := true; changed; {
 		changed = false
 		for _, block := range bab.Blocks {
@@ -229,7 +230,7 @@ func (a *App) removeBlocksWithInvalidParent(bab *model.BoardsAndBlocks) error {
 	kept := make([]*model.Block, 0, len(bab.Blocks))
 	for _, block := range bab.Blocks {
 		if removed[block.ID] {
-			a.logger.Warn("skipping block with invalid parent in archive",
+			a.logger.Debug("skipping block with invalid parent in archive",
 				mlog.String("boardID", block.BoardID),
 				mlog.String("blockID", block.ID),
 				mlog.String("parentID", block.ParentID),
@@ -238,8 +239,10 @@ func (a *App) removeBlocksWithInvalidParent(bab *model.BoardsAndBlocks) error {
 		}
 		kept = append(kept, block)
 	}
+	a.logger.Warn("skipped blocks with invalid parents in archive",
+		mlog.Int("count", len(bab.Blocks)-len(kept)),
+	)
 	bab.Blocks = kept
-	return nil
 }
 
 // validateImportedBoards runs the optional authorization callback against every
@@ -434,9 +437,7 @@ func (a *App) ImportBoardJSONL(r io.Reader, opt model.ImportArchiveOptions) (*mo
 		return nil, fmt.Errorf("error generating archive block IDs: %w", err)
 	}
 
-	if err = a.removeBlocksWithInvalidParent(boardsAndBlocks); err != nil {
-		return nil, fmt.Errorf("error validating archive blocks: %w", err)
-	}
+	a.resolveArchiveBlockParents(boardsAndBlocks)
 
 	boardsAndBlocks, err = a.CreateBoardsAndBlocks(boardsAndBlocks, opt.ModifiedBy, false)
 	if err != nil {

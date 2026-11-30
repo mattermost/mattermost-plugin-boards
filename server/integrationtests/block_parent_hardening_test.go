@@ -47,6 +47,28 @@ func TestBlockParentErrorIsSameForMissingAndOtherBoardParent(t *testing.T) {
 		)
 	})
 
+	t.Run("create boards and blocks", func(t *testing.T) {
+		testTeamID, _, _ := th.GetTestTeamIDs()
+		newBab := func(parentID string) *model.BoardsAndBlocks {
+			boardID := utils.NewID(utils.IDTypeBoard)
+			return &model.BoardsAndBlocks{
+				Boards: []*model.Board{{ID: boardID, Title: "new board", TeamID: testTeamID, Type: model.BoardTypePrivate}},
+				Blocks: []*model.Block{newComment(boardID, parentID, "comment")},
+			}
+		}
+
+		_, respOther := th.Client.CreateBoardsAndBlocks(newBab(data.cardB.ID))
+		_, respMissing := th.Client.CreateBoardsAndBlocks(newBab(missingID))
+
+		require.Equal(t, http.StatusBadRequest, respOther.StatusCode)
+		require.Equal(t, respOther.StatusCode, respMissing.StatusCode)
+		require.Equal(t,
+			maskBlockIDs(normalize(respMissing.Error, missingID)),
+			maskBlockIDs(normalize(respOther.Error, data.cardB.ID)),
+			"response reveals whether the parent block exists",
+		)
+	})
+
 	t.Run("patch", func(t *testing.T) {
 		otherParent := data.cardB.ID
 		_, respOther := th.Client.PatchBlock(data.boardA.ID, data.commentOnA.ID, &model.BlockPatch{ParentID: &otherParent}, false)

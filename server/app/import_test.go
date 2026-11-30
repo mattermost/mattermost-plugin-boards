@@ -60,8 +60,6 @@ func TestApp_ImportArchive(t *testing.T) {
 		th.expectBoardImportPermissions("user", opts.TeamID, model.BoardTypePrivate)
 
 		th.Store.EXPECT().CreateBoardsAndBlocks(gomock.AssignableToTypeOf(&model.BoardsAndBlocks{}), "user").Return(babs, nil)
-		th.Store.EXPECT().GetBlock(gomock.Any()).Return(nil, model.NewErrNotFound("block")).AnyTimes()
-		th.Store.EXPECT().GetBlockHistory(gomock.Any(), gomock.Any()).Return([]*model.Block{}, nil).AnyTimes()
 		th.Store.EXPECT().GetMembersForBoard(board.ID).AnyTimes().Return([]*model.BoardMember{boardMember}, nil)
 		th.Store.EXPECT().GetBoard(board.ID).Return(board, nil)
 		th.Store.EXPECT().GetMemberForBoard(board.ID, "user").Return(boardMember, nil)
@@ -568,8 +566,6 @@ func TestImportArchiveImageFileSizeLimit(t *testing.T) {
 		th.API.EXPECT().HasPermissionToTeam("user", teamID, model.PermissionCreatePublicChannel).Return(true).AnyTimes()
 
 		th.Store.EXPECT().CreateBoardsAndBlocks(gomock.AssignableToTypeOf(&model.BoardsAndBlocks{}), "user").Return(babs, nil)
-		th.Store.EXPECT().GetBlock(gomock.Any()).Return(nil, model.NewErrNotFound("block")).AnyTimes()
-		th.Store.EXPECT().GetBlockHistory(gomock.Any(), gomock.Any()).Return([]*model.Block{}, nil).AnyTimes()
 		th.Store.EXPECT().GetMembersForBoard(board.ID).AnyTimes().Return([]*model.BoardMember{}, nil)
 		th.Store.EXPECT().GetBoard(board.ID).AnyTimes().Return(board, nil)
 		th.Store.EXPECT().GetMemberForBoard(board.ID, "user").AnyTimes().Return(&model.BoardMember{
@@ -656,8 +652,6 @@ func TestImportArchiveSkipsEmptyFiles(t *testing.T) {
 	th.API.EXPECT().HasPermissionToTeam("user", teamID, model.PermissionCreatePublicChannel).Return(true).AnyTimes()
 
 	th.Store.EXPECT().CreateBoardsAndBlocks(gomock.AssignableToTypeOf(&model.BoardsAndBlocks{}), "user").Return(babs, nil)
-	th.Store.EXPECT().GetBlock(gomock.Any()).Return(nil, model.NewErrNotFound("block")).AnyTimes()
-	th.Store.EXPECT().GetBlockHistory(gomock.Any(), gomock.Any()).Return([]*model.Block{}, nil).AnyTimes()
 	th.Store.EXPECT().GetMembersForBoard(board.ID).AnyTimes().Return([]*model.BoardMember{}, nil)
 	th.Store.EXPECT().GetBoard(board.ID).AnyTimes().Return(board, nil)
 	th.Store.EXPECT().GetMemberForBoard(board.ID, "user").AnyTimes().Return(&model.BoardMember{
@@ -721,6 +715,7 @@ func TestImportArchiveSkipsBlocksWithInvalidParent(t *testing.T) {
 	boardJSONL := `{"type":"board","data":{"id":"` + boardID + `","teamId":"` + teamID + `","createdBy":"user","modifiedBy":"user","type":"P","title":"Test","createAt":1,"updateAt":1}}` + "\n" +
 		blockLine(cardID, boardID, "card", "card") +
 		blockLine("thyoyysp1cpg3xdd7z9bb6wywwr", cardID, "text", "text") +
+		blockLine("vjzbm5d8x6pnkbcf7tyq3wdoxhc", "bqh8nmc1ajfrdjp5kxs7y4o9ztw", "view", "view") +
 		blockLine(skippedBlockID, invalidParentID, "comment", "skipped") +
 		blockLine("t9r1ej3ndwfrgxx5i3pcnbnzbga", skippedBlockID, "text", "skipped child")
 
@@ -741,14 +736,6 @@ func TestImportArchiveSkipsBlocksWithInvalidParent(t *testing.T) {
 
 	th.API.EXPECT().HasPermissionToTeam("user", teamID, model.PermissionCreatePrivateChannel).Return(true).AnyTimes()
 	th.API.EXPECT().HasPermissionToTeam("user", teamID, model.PermissionCreatePublicChannel).Return(true).AnyTimes()
-
-	th.Store.EXPECT().GetBlock(gomock.Any()).DoAndReturn(func(id string) (*model.Block, error) {
-		if id == invalidParentID {
-			return &model.Block{ID: id, BoardID: "bkzrtdcbx8jgd3ciyp9ofhuqeqh", Type: model.TypeCard}, nil
-		}
-		return nil, model.NewErrNotFound("block ID=" + id)
-	}).AnyTimes()
-	th.Store.EXPECT().GetBlockHistory(gomock.Any(), gomock.Any()).Return([]*model.Block{}, nil).AnyTimes()
 
 	var created *model.BoardsAndBlocks
 	th.Store.EXPECT().CreateBoardsAndBlocks(gomock.AssignableToTypeOf(&model.BoardsAndBlocks{}), "user").
@@ -792,8 +779,11 @@ func TestImportArchiveSkipsBlocksWithInvalidParent(t *testing.T) {
 	titles := make([]string, 0, len(created.Blocks))
 	for _, block := range created.Blocks {
 		titles = append(titles, block.Title)
+		if block.Type == model.TypeView {
+			require.Equal(t, block.BoardID, block.ParentID)
+		}
 	}
-	require.ElementsMatch(t, []string{"card", "text"}, titles)
+	require.ElementsMatch(t, []string{"card", "text", "view"}, titles)
 }
 
 func TestImportArchiveOrphanFileSizeLimit(t *testing.T) {
