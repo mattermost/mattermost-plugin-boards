@@ -93,7 +93,7 @@ func blocksWithUnresolvedParent(bab *model.BoardsAndBlocks) []*model.Block {
 		blocksByID[block.ID] = block
 	}
 
-	var unresolved []*model.Block
+	unresolved := make([]*model.Block, 0, len(bab.Blocks))
 	for _, block := range bab.Blocks {
 		if block.ParentID == "" || block.ParentID == block.BoardID {
 			continue
