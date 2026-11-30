@@ -27,35 +27,12 @@ func (a *App) CreateBoardsAndBlocks(bab *model.BoardsAndBlocks, userID string, a
 		}
 	}
 
-	// Imported and template blocks keep parent IDs that no longer resolve (e.g. the
-	// board ID from before GenerateBoardsAndBlocksIDs), so only parents found on a
-	// different board, live or deleted, are rejected here.
-	blocksByID := make(map[string]*model.Block, len(bab.Blocks))
-	for _, block := range bab.Blocks {
-		blocksByID[block.ID] = block
+	invalidParentBlocks, parentErr := a.blocksWithInvalidParent(bab)
+	if parentErr != nil {
+		return nil, parentErr
 	}
-	storedParents := make(map[string]*model.Block)
-	for _, block := range bab.Blocks {
-		parentID := block.ParentID
-		if parentID == "" || parentID == block.BoardID {
-			continue
-		}
-		if _, ok := boardsByID[parentID]; ok {
-			return nil, newInvalidBlockParentError(block.ID, parentID)
-		}
-		parent, ok := blocksByID[parentID]
-		if !ok {
-			if parent, ok = storedParents[parentID]; !ok {
-				var err error
-				if parent, err = a.getStoredOrDeletedBlock(parentID); err != nil {
-					return nil, err
-				}
-				storedParents[parentID] = parent
-			}
-		}
-		if parent != nil && parent.BoardID != block.BoardID {
-			return nil, newInvalidBlockParentError(block.ID, parentID)
-		}
+	if len(invalidParentBlocks) > 0 {
+		return nil, newInvalidBlockParentError(invalidParentBlocks[0].ID, invalidParentBlocks[0].ParentID)
 	}
 
 	for _, board := range bab.Boards {
@@ -109,6 +86,48 @@ func (a *App) CreateBoardsAndBlocks(bab *model.BoardsAndBlocks, userID string, a
 	}
 
 	return newBab, nil
+}
+
+// blocksWithInvalidParent returns the blocks in bab whose parent is another board
+// in bab, or a block (live or deleted) on a different board. Imported and template
+// blocks keep parent IDs that no longer resolve (e.g. the board ID from before
+// GenerateBoardsAndBlocksIDs), so parents that are not found are allowed.
+func (a *App) blocksWithInvalidParent(bab *model.BoardsAndBlocks) ([]*model.Block, error) {
+	boardIDs := make(map[string]bool, len(bab.Boards))
+	for _, board := range bab.Boards {
+		boardIDs[board.ID] = true
+	}
+	blocksByID := make(map[string]*model.Block, len(bab.Blocks))
+	for _, block := range bab.Blocks {
+		blocksByID[block.ID] = block
+	}
+
+	var invalid []*model.Block
+	storedParents := make(map[string]*model.Block)
+	for _, block := range bab.Blocks {
+		parentID := block.ParentID
+		if parentID == "" || parentID == block.BoardID {
+			continue
+		}
+		if boardIDs[parentID] {
+			invalid = append(invalid, block)
+			continue
+		}
+		parent, ok := blocksByID[parentID]
+		if !ok {
+			if parent, ok = storedParents[parentID]; !ok {
+				var err error
+				if parent, err = a.getStoredOrDeletedBlock(parentID); err != nil {
+					return nil, err
+				}
+				storedParents[parentID] = parent
+			}
+		}
+		if parent != nil && parent.BoardID != block.BoardID {
+			invalid = append(invalid, block)
+		}
+	}
+	return invalid, nil
 }
 
 // getStoredOrDeletedBlock returns the live block with the given ID, or its latest
