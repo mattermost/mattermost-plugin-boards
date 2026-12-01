@@ -1201,3 +1201,56 @@ func TestGetMembersForUser(t *testing.T) {
 		assert.True(t, members[0].SchemeAdmin)
 	})
 }
+
+func TestPatchBoardChannelLinkMessages(t *testing.T) {
+	const boardID = "board_id_1"
+	const userID = "user_id_2"
+	const teamID = "team_id_1"
+	const channelID = "myChannel"
+	const title = "My Board"
+	const link = "/team/team_id_1/board_id_1"
+
+	testCases := []struct {
+		name     string
+		legacy   bool
+		unlink   bool
+		expected string
+	}{
+		{"link", false, false, "@UserName linked the board [My Board](" + link + ") with this channel"},
+		{"link legacy", true, false, "@UserName linked the legacy board [My Board](" + link + ") with this channel"},
+		{"unlink", false, true, "@UserName unlinked the board [My Board](" + link + ") with this channel"},
+		{"unlink legacy", true, true, "@UserName unlinked the legacy board [My Board](" + link + ") with this channel"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			th, tearDown := SetupTestHelper(t)
+			defer tearDown()
+			th.App.config.LegacyMode = tc.legacy
+
+			patchChannel := channelID
+			oldBoard := &model.Board{ID: boardID, TeamID: teamID}
+			if tc.unlink {
+				patchChannel = ""
+				oldBoard.ChannelID = channelID
+			}
+			patch := &model.BoardPatch{ChannelID: &patchChannel}
+
+			th.Store.EXPECT().GetBoard(boardID).Return(oldBoard, nil).Times(2)
+			th.expectBoardAdmin(userID, boardID, teamID)
+			th.API.EXPECT().HasPermissionToChannel(userID, channelID, model.PermissionReadChannel).Return(true).Times(1)
+			th.API.EXPECT().HasPermissionToChannel(userID, channelID, model.PermissionCreatePost).Return(true).Times(1)
+
+			th.Store.EXPECT().PatchBoard(boardID, patch, userID).Return(
+				&model.Board{ID: boardID, TeamID: teamID, Title: title, ChannelID: patchChannel},
+				nil)
+			th.Store.EXPECT().GetUserByID(userID).Return(&model.User{ID: userID, Username: "UserName"}, nil)
+
+			th.Store.EXPECT().GetMembersForBoard(boardID).Return([]*model.BoardMember{}, nil).Times(2)
+			th.Store.EXPECT().PostMessage(tc.expected, "", channelID).Return(nil).Times(1)
+
+			_, err := th.App.PatchBoard(patch, boardID, userID)
+			require.NoError(t, err)
+		})
+	}
+}
