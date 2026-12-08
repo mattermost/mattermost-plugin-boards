@@ -189,6 +189,50 @@ func (a *App) importArchive(r io.Reader, opt model.ImportArchiveOptions) error {
 	}
 }
 
+// resolveArchiveBlockParents points views and cards whose parent is not in the
+// archive at their board, and drops other such blocks and their descendants, so
+// the rest of the archive can still be imported.
+func (a *App) resolveArchiveBlockParents(bab *model.BoardsAndBlocks) {
+	removed := make(map[string]bool)
+	for _, block := range blocksWithUnresolvedParent(bab) {
+		if block.Type == model.TypeView || block.Type == model.TypeCard {
+			block.ParentID = block.BoardID
+			continue
+		}
+		removed[block.ID] = true
+	}
+	if len(removed) == 0 {
+		return
+	}
+
+	for changed := true; changed; {
+		changed = false
+		for _, block := range bab.Blocks {
+			if !removed[block.ID] && removed[block.ParentID] {
+				removed[block.ID] = true
+				changed = true
+			}
+		}
+	}
+
+	kept := make([]*model.Block, 0, len(bab.Blocks))
+	for _, block := range bab.Blocks {
+		if removed[block.ID] {
+			a.logger.Debug("skipping block with invalid parent in archive",
+				mlog.String("boardID", block.BoardID),
+				mlog.String("blockID", block.ID),
+				mlog.String("parentID", block.ParentID),
+			)
+			continue
+		}
+		kept = append(kept, block)
+	}
+	a.logger.Warn("skipped blocks with invalid parents in archive",
+		mlog.Int("count", len(bab.Blocks)-len(kept)),
+	)
+	bab.Blocks = kept
+}
+
 // validateImportedBoards runs the optional authorization callback against every
 // board parsed from an archive, aborting the import if any board is rejected.
 func validateImportedBoards(boards []*model.Board, validator model.BoardValidator) error {
@@ -380,6 +424,8 @@ func (a *App) ImportBoardJSONL(r io.Reader, opt model.ImportArchiveOptions) (*mo
 	if err != nil {
 		return nil, fmt.Errorf("error generating archive block IDs: %w", err)
 	}
+
+	a.resolveArchiveBlockParents(boardsAndBlocks)
 
 	boardsAndBlocks, err = a.CreateBoardsAndBlocks(boardsAndBlocks, opt.ModifiedBy, false)
 	if err != nil {
