@@ -153,6 +153,9 @@ func GenerateBoardsAndBlocksIDs(bab *BoardsAndBlocks, logger mlog.LoggerIFace) (
 		newID := utils.NewID(utils.IDTypeBoard)
 		for _, block := range blocksByBoard[board.ID] {
 			block.BoardID = newID
+			if block.ParentID == board.ID {
+				block.ParentID = newID
+			}
 			blocks = append(blocks, block)
 		}
 
