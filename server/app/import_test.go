@@ -612,6 +612,93 @@ func TestImportArchiveImageFileSizeLimit(t *testing.T) {
 	})
 }
 
+func TestImportArchiveSkipsBlocksWithInvalidParent(t *testing.T) {
+	const (
+		teamID          = "abcdefghijklmnopqrstuvwxyz"
+		boardID         = "bfoi6yy6pa3yzika53spj7pq9ee"
+		cardID          = "ckpc3b1dp3pbw7bqntfryy9jbzo"
+		invalidParentID = "c7w3zfkd3q7gbdgcqmrz4a1ekhy"
+		skippedBlockID  = "a3ycb6kq9ogfj8bt7ctmkjqxzcr"
+	)
+	blockLine := func(id, parentID, blockType, title string) string {
+		return `{"type":"block","data":{"id":"` + id + `","parentId":"` + parentID + `","boardId":"` + boardID +
+			`","createdBy":"user","modifiedBy":"user","schema":1,"type":"` + blockType + `","title":"` + title +
+			`","fields":{},"createAt":1,"updateAt":1}}` + "\n"
+	}
+	boardJSONL := `{"type":"board","data":{"id":"` + boardID + `","teamId":"` + teamID + `","createdBy":"user","modifiedBy":"user","type":"P","title":"Test","createAt":1,"updateAt":1}}` + "\n" +
+		blockLine(cardID, boardID, "card", "card") +
+		blockLine("thyoyysp1cpg3xdd7z9bb6wywwr", cardID, "text", "text") +
+		blockLine("vjzbm5d8x6pnkbcf7tyq3wdoxhc", "bqh8nmc1ajfrdjp5kxs7y4o9ztw", "view", "view") +
+		blockLine(skippedBlockID, invalidParentID, "comment", "skipped") +
+		blockLine("t9r1ej3ndwfrgxx5i3pcnbnzbga", skippedBlockID, "text", "skipped child")
+
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	writeZipEntry(t, zw, "version.json", []byte(`{"version":2}`))
+	writeZipEntry(t, zw, "testboard/board.jsonl", []byte(boardJSONL))
+	require.NoError(t, zw.Close())
+
+	th, tearDown := SetupTestHelper(t)
+	defer tearDown()
+
+	board := &model.Board{ID: boardID, TeamID: teamID, Title: "Test"}
+	babs := &model.BoardsAndBlocks{
+		Boards: []*model.Board{board},
+		Blocks: []*model.Block{{ID: cardID, ParentID: boardID, Type: model.TypeCard, BoardID: boardID}},
+	}
+
+	th.API.EXPECT().HasPermissionToTeam("user", teamID, model.PermissionCreatePrivateChannel).Return(true).AnyTimes()
+	th.API.EXPECT().HasPermissionToTeam("user", teamID, model.PermissionCreatePublicChannel).Return(true).AnyTimes()
+
+	var created *model.BoardsAndBlocks
+	th.Store.EXPECT().CreateBoardsAndBlocks(gomock.AssignableToTypeOf(&model.BoardsAndBlocks{}), "user").
+		DoAndReturn(func(bab *model.BoardsAndBlocks, _ string) (*model.BoardsAndBlocks, error) {
+			created = bab
+			return babs, nil
+		})
+	th.Store.EXPECT().GetMembersForBoard(board.ID).AnyTimes().Return([]*model.BoardMember{}, nil)
+	th.Store.EXPECT().GetBoard(board.ID).AnyTimes().Return(board, nil)
+	th.Store.EXPECT().GetMemberForBoard(board.ID, "user").AnyTimes().Return(&model.BoardMember{
+		BoardID: board.ID,
+		UserID:  "user",
+	}, nil)
+	th.Store.EXPECT().GetUserCategoryBoards("user", teamID).Return([]model.CategoryBoards{
+		{
+			Category: model.Category{
+				Type: "default",
+				Name: "Boards",
+				ID:   "boards_category_id",
+			},
+		},
+	}, nil)
+	th.Store.EXPECT().GetUserCategoryBoards("user", teamID)
+	th.Store.EXPECT().CreateCategory(utils.Anything).Return(nil)
+	th.Store.EXPECT().GetCategory(utils.Anything).Return(&model.Category{
+		ID:   "boards_category_id",
+		Name: "Boards",
+	}, nil)
+	th.Store.EXPECT().GetBoardsForUserAndTeam("user", teamID, false).Return([]*model.Board{}, nil)
+	th.Store.EXPECT().GetMembersForUser("user").Return([]*model.BoardMember{}, nil)
+	th.Store.EXPECT().AddUpdateCategoryBoard("user", utils.Anything, utils.Anything).Return(nil)
+	th.Store.EXPECT().GetBlocks(gomock.Any()).Return([]*model.Block{}, nil)
+
+	err := th.App.ImportArchive(bytes.NewReader(buf.Bytes()), model.ImportArchiveOptions{
+		TeamID:     teamID,
+		ModifiedBy: "user",
+	})
+	require.NoError(t, err)
+	require.NotNil(t, created)
+
+	titles := make([]string, 0, len(created.Blocks))
+	for _, block := range created.Blocks {
+		titles = append(titles, block.Title)
+		if block.Type == model.TypeView {
+			require.Equal(t, block.BoardID, block.ParentID)
+		}
+	}
+	require.ElementsMatch(t, []string{"card", "text", "view"}, titles)
+}
+
 func TestImportArchiveOrphanFileSizeLimit(t *testing.T) {
 	t.Run("rejects oversized orphan file", func(t *testing.T) {
 		var buf bytes.Buffer
