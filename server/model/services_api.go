@@ -7,7 +7,6 @@ package model
 
 import (
 	"database/sql"
-	"sync/atomic"
 
 	"github.com/gorilla/mux"
 
@@ -16,36 +15,21 @@ import (
 )
 
 const (
-	botUsername          = "boards"
-	botDisplayname       = "Boards"
-	botDisplaynameLegacy = "Legacy Boards"
-	botDescription       = "Created by Boards plugin."
+	botUsername    = "boards"
+	botDisplayname = "Boards"
+	botDescription = "Created by Boards plugin."
 )
 
-var botLegacyMode atomic.Bool
-
-// SetBotLegacyMode selects the display name used by FocalboardBot.
-func SetBotLegacyMode(legacyMode bool) {
-	botLegacyMode.Store(legacyMode)
-}
-
-// FocalboardBot returns the Boards bot template. EnsureBot patches an existing bot to match
-// the template, so every caller must use the display name for the current mode.
+// FocalboardBot returns the Boards bot template. The bot is shared with the Boards v2 plugin, so
+// its display name is always "Boards" regardless of LegacyMode. EnsureBot patches an existing
+// bot to match the template.
 func FocalboardBot() *mm_model.Bot {
 	return &mm_model.Bot{
 		Username:    botUsername,
-		DisplayName: BotDisplayName(botLegacyMode.Load()),
+		DisplayName: botDisplayname,
 		Description: botDescription,
 		OwnerId:     SystemUserID,
 	}
-}
-
-// BotDisplayName returns the display name of the Boards bot for the given mode.
-func BotDisplayName(legacyMode bool) string {
-	if legacyMode {
-		return botDisplaynameLegacy
-	}
-	return botDisplayname
 }
 
 type ServicesAPI interface {
