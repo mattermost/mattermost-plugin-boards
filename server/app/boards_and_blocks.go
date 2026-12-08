@@ -26,6 +26,10 @@ func (a *App) CreateBoardsAndBlocks(bab *model.BoardsAndBlocks, userID string, a
 		}
 	}
 
+	if unresolved := blocksWithUnresolvedParent(bab); len(unresolved) > 0 {
+		return nil, newInvalidBlockParentError(unresolved[0].ID, unresolved[0].ParentID)
+	}
+
 	for _, board := range bab.Boards {
 		if err := a.validateBoardChannelReadAccess(userID, board.ChannelID); err != nil {
 			return nil, err
@@ -79,6 +83,28 @@ func (a *App) CreateBoardsAndBlocks(bab *model.BoardsAndBlocks, userID string, a
 	return newBab, nil
 }
 
+// blocksWithUnresolvedParent returns the blocks in bab whose parent is not empty,
+// their own board, or another block in bab on the same board. The boards in bab
+// are new, so no other parent is valid.
+func blocksWithUnresolvedParent(bab *model.BoardsAndBlocks) []*model.Block {
+	blocksByID := make(map[string]*model.Block, len(bab.Blocks))
+	for _, block := range bab.Blocks {
+		blocksByID[block.ID] = block
+	}
+
+	unresolved := make([]*model.Block, 0, len(bab.Blocks))
+	for _, block := range bab.Blocks {
+		if block.ParentID == "" || block.ParentID == block.BoardID {
+			continue
+		}
+		if parent, ok := blocksByID[block.ParentID]; ok && parent.BoardID == block.BoardID {
+			continue
+		}
+		unresolved = append(unresolved, block)
+	}
+	return unresolved
+}
+
 func (a *App) PatchBoardsAndBlocks(pbab *model.PatchBoardsAndBlocks, userID string) (*model.BoardsAndBlocks, error) {
 	for _, patch := range pbab.BlockPatches {
 		if patch == nil {
@@ -119,6 +145,19 @@ func (a *App) PatchBoardsAndBlocks(pbab *model.PatchBoardsAndBlocks, userID stri
 			boardCache[block.BoardID] = board
 		}
 		if err = a.validateFileRefsInFields(board.TeamID, block.BoardID, blockID, patch.UpdatedFields); err != nil {
+			return nil, err
+		}
+	}
+
+	for i, patch := range pbab.BlockPatches {
+		if patch == nil || patch.ParentID == nil {
+			continue
+		}
+		block, ok := oldBlocksMap[pbab.BlockIDs[i]]
+		if !ok {
+			continue
+		}
+		if err = a.validateBlockParent(block.BoardID, block.ID, *patch.ParentID, nil); err != nil {
 			return nil, err
 		}
 	}
