@@ -717,6 +717,66 @@ func TestCreateBoardsAndBlocksChannelAccess(t *testing.T) {
 	})
 }
 
+func TestCreateBoardsAndBlocksValidatesParent(t *testing.T) {
+	const userID = "user_id_1"
+	const teamID = "team_id_1"
+	const boardID = "board_id_1"
+
+	newBab := func(blocks ...*model.Block) *model.BoardsAndBlocks {
+		return &model.BoardsAndBlocks{
+			Boards: []*model.Board{{ID: boardID, TeamID: teamID, Type: model.BoardTypeOpen, Title: "Test Board"}},
+			Blocks: blocks,
+		}
+	}
+
+	t.Run("parent not in the request is rejected", func(t *testing.T) {
+		th, tearDown := SetupTestHelper(t)
+		defer tearDown()
+
+		bab := newBab(&model.Block{ID: "block_id_1", BoardID: boardID, ParentID: "unknown_id", Type: model.TypeComment})
+
+		_, err := th.App.CreateBoardsAndBlocks(bab, userID, false)
+		require.Error(t, err)
+		require.True(t, model.IsErrBadRequest(err))
+	})
+
+	t.Run("parent on another board in the request is rejected", func(t *testing.T) {
+		th, tearDown := SetupTestHelper(t)
+		defer tearDown()
+
+		bab := newBab(
+			&model.Block{ID: "block_id_1", BoardID: "board_id_2", ParentID: "board_id_2", Type: model.TypeCard},
+			&model.Block{ID: "block_id_2", BoardID: boardID, ParentID: "block_id_1", Type: model.TypeComment},
+		)
+		bab.Boards = append(bab.Boards, &model.Board{ID: "board_id_2", TeamID: teamID, Type: model.BoardTypeOpen, Title: "Other"})
+
+		_, err := th.App.CreateBoardsAndBlocks(bab, userID, false)
+		require.Error(t, err)
+		require.True(t, model.IsErrBadRequest(err))
+	})
+
+	t.Run("parent that is the board or a block in the request is accepted", func(t *testing.T) {
+		th, tearDown := SetupTestHelper(t)
+		defer tearDown()
+
+		bab := newBab(
+			&model.Block{ID: "block_id_1", BoardID: boardID, ParentID: boardID, Type: model.TypeCard},
+			&model.Block{ID: "block_id_2", BoardID: boardID, ParentID: "block_id_1", Type: model.TypeComment},
+			&model.Block{ID: "block_id_3", BoardID: boardID, Type: model.TypeView},
+		)
+
+		th.Store.EXPECT().CreateBoardsAndBlocks(utils.Anything, userID).Return(bab, nil)
+		th.Store.EXPECT().GetMembersForBoard(utils.Anything).Return([]*model.BoardMember{}, nil).AnyTimes()
+		th.Store.EXPECT().GetUserCategoryBoards(userID, teamID).Return([]model.CategoryBoards{
+			{Category: model.Category{ID: "default_category_id", Name: "Boards", Type: "system"}},
+		}, nil).AnyTimes()
+		th.Store.EXPECT().AddUpdateCategoryBoard(userID, "default_category_id", utils.Anything).Return(nil).AnyTimes()
+
+		_, err := th.App.CreateBoardsAndBlocks(bab, userID, false)
+		require.NoError(t, err)
+	})
+}
+
 func TestPatchBoardsAndBlocksChannelAccess(t *testing.T) {
 	th, tearDown := SetupTestHelper(t)
 	defer tearDown()

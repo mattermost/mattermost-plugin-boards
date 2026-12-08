@@ -151,6 +151,32 @@ func TestGenerateBoardsAndBlocksIDs(t *testing.T) {
 		require.NotEqual(t, "block-id-3", block3.ID)
 		require.Equal(t, board2.ID, block3.BoardID)
 	})
+
+	t.Run("updates parent IDs that reference the board", func(t *testing.T) {
+		bab := &BoardsAndBlocks{
+			Boards: []*Board{
+				{ID: "board-id-1", Type: BoardTypeOpen, Title: "board1"},
+			},
+			Blocks: []*Block{
+				{ID: "block-id-1", BoardID: "board-id-1", ParentID: "board-id-1", Type: TypeCard},
+				{ID: "block-id-2", BoardID: "board-id-1", ParentID: "block-id-1", Type: TypeText},
+				{ID: "block-id-3", BoardID: "board-id-1", ParentID: "other-id", Type: TypeComment},
+			},
+		}
+
+		rBab, err := GenerateBoardsAndBlocksIDs(bab, logger)
+		require.NoError(t, err)
+		require.NotNil(t, rBab)
+		require.Len(t, rBab.Boards, 1)
+		boardID := rBab.Boards[0].ID
+
+		card := getBlockByType(rBab.Blocks, TypeCard)
+		require.Equal(t, boardID, card.ParentID)
+		text := getBlockByType(rBab.Blocks, TypeText)
+		require.Equal(t, card.ID, text.ParentID)
+		comment := getBlockByType(rBab.Blocks, TypeComment)
+		require.Equal(t, "other-id", comment.ParentID)
+	})
 }
 
 func TestIsValidPatchBoardsAndBlocks(t *testing.T) {
