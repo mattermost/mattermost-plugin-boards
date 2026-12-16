@@ -136,6 +136,17 @@ func createFilesBackendSettings(mmconfig mm_model.Config) filestore.FileBackendS
 	// Work on a copy so filling in defaults for unset fields never touches the
 	// caller's config. SetDefaults only replaces nil pointers.
 	fileSettings := mmconfig.FileSettings
+
+	// The plugin receives the server config over gob, which omits zero values,
+	// so an SSL setting turned off arrives as nil. The server always sets these
+	// fields, so nil means false here; set it before SetDefaults turns it into
+	// true.
+	if fileSettings.AmazonS3SSL == nil {
+		fileSettings.AmazonS3SSL = mm_model.NewPointer(false)
+	}
+	if fileSettings.AzureSSL == nil {
+		fileSettings.AzureSSL = mm_model.NewPointer(false)
+	}
 	fileSettings.SetDefaults(false)
 
 	skipVerify := mmconfig.ServiceSettings.EnableInsecureOutgoingConnections != nil &&
