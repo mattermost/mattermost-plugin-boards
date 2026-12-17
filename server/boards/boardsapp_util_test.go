@@ -4,7 +4,9 @@
 package boards
 
 import (
+	"bytes"
 	"encoding/base64"
+	"encoding/gob"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -20,6 +22,17 @@ func newFilesTestConfig(fileSettings mm_model.FileSettings) mm_model.Config {
 	cfg.FileSettings = fileSettings
 	cfg.FileSettings.SetDefaults(false)
 	return cfg
+}
+
+// gobRoundTrip encodes and decodes the config with gob, as the plugin RPC does
+// when the plugin reads the server config.
+func gobRoundTrip(t *testing.T, cfg mm_model.Config) mm_model.Config {
+	t.Helper()
+	var buf bytes.Buffer
+	require.NoError(t, gob.NewEncoder(&buf).Encode(&cfg))
+	var out mm_model.Config
+	require.NoError(t, gob.NewDecoder(&buf).Decode(&out))
+	return out
 }
 
 func TestCreateFilesBackendSettings(t *testing.T) {
@@ -116,6 +129,22 @@ func TestCreateFilesBackendSettings(t *testing.T) {
 
 		settings := createFilesBackendSettings(cfg)
 		assert.True(t, settings.SkipVerify)
+	})
+
+	t.Run("SSL settings survive the plugin config round trip", func(t *testing.T) {
+		for _, ssl := range []bool{false, true} {
+			s3Cfg := newFilesTestConfig(mm_model.FileSettings{
+				DriverName:  mm_model.NewPointer(mm_model.ImageDriverS3),
+				AmazonS3SSL: mm_model.NewPointer(ssl),
+			})
+			assert.Equal(t, ssl, createFilesBackendSettings(gobRoundTrip(t, s3Cfg)).AmazonS3SSL, "AmazonS3SSL=%v", ssl)
+
+			azureCfg := newFilesTestConfig(mm_model.FileSettings{
+				DriverName: mm_model.NewPointer(mm_model.ImageDriverAzure),
+				AzureSSL:   mm_model.NewPointer(ssl),
+			})
+			assert.Equal(t, ssl, createFilesBackendSettings(gobRoundTrip(t, azureCfg)).AzureSSL, "AzureSSL=%v", ssl)
+		}
 	})
 
 	t.Run("unset FileSettings fields do not panic", func(t *testing.T) {
