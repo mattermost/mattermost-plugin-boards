@@ -23,6 +23,10 @@ const (
 	defAddCardNotify    = "{{.Authors | printAuthors \"unknown_user\" }} has added the card {{. | makeLink}}\n"
 	defModifyCardNotify = "###### {{.Authors | printAuthors \"unknown_user\" }} has modified the card {{. | makeLink}} on the board {{. | makeBoardLink}}\n"
 	defDeleteCardNotify = "{{.Authors | printAuthors \"unknown_user\" }} has deleted the card {{. | makeLink}}\n"
+
+	defAddCardNotifyLegacy    = "{{.Authors | printAuthors \"unknown_user\" }} has added the card {{. | makeLink}} on the legacy board {{. | makeBoardLink}}\n"
+	defModifyCardNotifyLegacy = "###### {{.Authors | printAuthors \"unknown_user\" }} has modified the card {{. | makeLink}} on the legacy board {{. | makeBoardLink}}\n"
+	defDeleteCardNotifyLegacy = "{{.Authors | printAuthors \"unknown_user\" }} has deleted the card {{. | makeLink}} on the legacy board {{. | makeBoardLink}}\n"
 )
 
 var (
@@ -144,7 +148,11 @@ func cardDiff2SlackAttachment(cardDiff *Diff, opts DiffConvOpts) (*mm_model.Mess
 
 	// card added
 	if cardDiff.NewBlock != nil && cardDiff.OldBlock == nil {
-		if err := execTemplate(buf, "AddCardNotify", opts, defAddCardNotify, cardDiff); err != nil {
+		name, def := "AddCardNotify", defAddCardNotify
+		if model.IsLegacyMode() {
+			name, def = "AddCardNotifyLegacy", defAddCardNotifyLegacy
+		}
+		if err := execTemplate(buf, name, opts, def, cardDiff); err != nil {
 			return nil, err
 		}
 		attachment.Pretext = buf.String()
@@ -155,7 +163,11 @@ func cardDiff2SlackAttachment(cardDiff *Diff, opts DiffConvOpts) (*mm_model.Mess
 	// card deleted
 	if (cardDiff.NewBlock == nil || cardDiff.NewBlock.DeleteAt != 0) && cardDiff.OldBlock != nil {
 		buf.Reset()
-		if err := execTemplate(buf, "DeleteCardNotify", opts, defDeleteCardNotify, cardDiff); err != nil {
+		name, def := "DeleteCardNotify", defDeleteCardNotify
+		if model.IsLegacyMode() {
+			name, def = "DeleteCardNotifyLegacy", defDeleteCardNotifyLegacy
+		}
+		if err := execTemplate(buf, name, opts, def, cardDiff); err != nil {
 			return nil, err
 		}
 		attachment.Pretext = buf.String()
@@ -174,7 +186,11 @@ func cardDiff2SlackAttachment(cardDiff *Diff, opts DiffConvOpts) (*mm_model.Mess
 	)
 
 	buf.Reset()
-	if err := execTemplate(buf, "ModifyCardNotify", opts, defModifyCardNotify, cardDiff); err != nil {
+	name, def := "ModifyCardNotify", defModifyCardNotify
+	if model.IsLegacyMode() {
+		name, def = "ModifyCardNotifyLegacy", defModifyCardNotifyLegacy
+	}
+	if err := execTemplate(buf, name, opts, def, cardDiff); err != nil {
 		return nil, fmt.Errorf("cannot write notification for card %s: %w", cardDiff.NewBlock.ID, err)
 	}
 	attachment.Pretext = buf.String()

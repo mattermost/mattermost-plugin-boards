@@ -10,8 +10,9 @@ import (
 	"github.com/mattermost/mattermost-plugin-boards/server/model"
 
 	mm_model "github.com/mattermost/mattermost/server/public/model"
-	"github.com/mattermost/mattermost/server/public/shared/mlog"
 )
+
+const legacyBotDisplayName = "Legacy Boards"
 
 // configuration captures the plugin's external configuration as exposed in the Mattermost server
 // configuration, as well as values computed from the configuration. Any public fields will be
@@ -77,10 +78,10 @@ func (b *BoardsApp) setConfiguration(configuration *configuration) {
 	b.configuration = configuration
 }
 
-// syncBotDisplayName makes the Boards bot display name follow LegacyMode. It uses the plugin API,
+// restoreBotDisplayName renames the shared Boards bot back to "Boards" if an earlier version
+// left it named "Legacy Boards". Any other display name is left alone. It uses the plugin API,
 // so it must not be called while holding the configurationLock.
-func (b *BoardsApp) syncBotDisplayName(legacyMode bool) error {
-	model.SetBotLegacyMode(legacyMode)
+func (b *BoardsApp) restoreBotDisplayName() error {
 	botID, err := b.servicesAPI.EnsureBot(model.FocalboardBot())
 	if err != nil {
 		return fmt.Errorf("failed to ensure bot: %w", err)
@@ -91,11 +92,11 @@ func (b *BoardsApp) syncBotDisplayName(legacyMode bool) error {
 		return fmt.Errorf("failed to get bot: %w", err)
 	}
 
-	displayName := model.BotDisplayName(legacyMode)
-	if bot.DisplayName == displayName {
+	if bot.DisplayName != legacyBotDisplayName {
 		return nil
 	}
 
+	displayName := model.FocalboardBot().DisplayName
 	if _, err := b.servicesAPI.PatchBot(botID, &mm_model.BotPatch{DisplayName: &displayName}); err != nil {
 		return fmt.Errorf("failed to patch bot: %w", err)
 	}
@@ -125,6 +126,7 @@ func (b *BoardsApp) OnConfigurationChange() error {
 		LegacyMode:               legacyMode,
 	}
 	b.setConfiguration(configuration)
+	model.SetLegacyMode(legacyMode)
 	b.server.Config().EnablePublicSharedBoards = enableShareBoards
 	b.server.Config().LegacyMode = legacyMode
 
@@ -152,8 +154,5 @@ func (b *BoardsApp) OnConfigurationChange() error {
 	b.server.UpdateAppConfig()
 	b.wsPluginAdapter.BroadcastConfigChange(*b.server.App().GetClientConfig())
 
-	if err := b.syncBotDisplayName(legacyMode); err != nil {
-		b.logger.Warn("Unable to update the Boards bot display name", mlog.Err(err))
-	}
 	return nil
 }

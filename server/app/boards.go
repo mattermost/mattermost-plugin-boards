@@ -21,6 +21,8 @@ var (
 
 const linkBoardMessage = "@%s linked the board [%s](%s) with this channel"
 const unlinkBoardMessage = "@%s unlinked the board [%s](%s) with this channel"
+const linkLegacyBoardMessage = "@%s linked the legacy board [%s](%s) with this channel"
+const unlinkLegacyBoardMessage = "@%s unlinked the legacy board [%s](%s) with this channel"
 
 var errNoDefaultCategoryFound = errors.New("no default category found for user")
 
@@ -414,10 +416,14 @@ func (a *App) PatchBoard(patch *model.BoardPatch, boardID, userID string) (*mode
 		if title == "" {
 			title = "Untitled board" // todo: localize this when server has i18n
 		}
+		linkMessage, unlinkMessage := linkBoardMessage, unlinkBoardMessage
+		if a.config.LegacyMode {
+			linkMessage, unlinkMessage = linkLegacyBoardMessage, unlinkLegacyBoardMessage
+		}
 		if *patch.ChannelID != "" {
-			a.postChannelMessage(fmt.Sprintf(linkBoardMessage, username, title, boardLink), updatedBoard.ChannelID)
+			a.postChannelMessage(fmt.Sprintf(linkMessage, username, title, boardLink), updatedBoard.ChannelID)
 		} else if *patch.ChannelID == "" {
-			a.postChannelMessage(fmt.Sprintf(unlinkBoardMessage, username, title, boardLink), oldChannelID)
+			a.postChannelMessage(fmt.Sprintf(unlinkMessage, username, title, boardLink), oldChannelID)
 		}
 	}
 

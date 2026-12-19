@@ -66,7 +66,7 @@ func TestConfigurationNullConfiguration(t *testing.T) {
 }
 
 func TestOnConfigurationChange(t *testing.T) {
-	t.Cleanup(func() { model.SetBotLegacyMode(false) })
+	t.Cleanup(func() { model.SetLegacyMode(false) })
 	stringRef := ""
 
 	basePlugins := make(map[string]map[string]interface{})
@@ -104,14 +104,6 @@ func TestOnConfigurationChange(t *testing.T) {
 		ctrl := gomock.NewController(t)
 		api := mockservicesapi.NewMockServicesAPI(ctrl)
 		api.EXPECT().GetConfig().Return(baseConfig)
-		api.EXPECT().EnsureBot(botTemplate("Legacy Boards")).Return("bot-id", nil)
-		api.EXPECT().GetBot("bot-id", false).Return(&serverModel.Bot{UserId: "bot-id", DisplayName: "Boards"}, nil)
-		api.EXPECT().PatchBot("bot-id", gomock.Any()).DoAndReturn(
-			func(_ string, patch *serverModel.BotPatch) (*serverModel.Bot, error) {
-				require.NotNil(t, patch.DisplayName)
-				assert.Equal(t, "Legacy Boards", *patch.DisplayName)
-				return &serverModel.Bot{UserId: "bot-id", DisplayName: *patch.DisplayName}, nil
-			})
 
 		b := &BoardsApp{
 			server:          th.Server,
@@ -130,77 +122,21 @@ func TestOnConfigurationChange(t *testing.T) {
 		assert.True(t, b.getConfiguration().LegacyMode)
 		assert.True(t, b.server.Config().LegacyMode)
 		assert.True(t, b.server.App().GetClientConfig().LegacyMode)
-	})
-
-	t.Run("Bot display name already up to date is not patched", func(t *testing.T) {
-		th, tearDown := SetupTestHelper(t)
-		defer tearDown()
-
-		ctrl := gomock.NewController(t)
-		api := mockservicesapi.NewMockServicesAPI(ctrl)
-		api.EXPECT().GetConfig().Return(baseConfig)
-		api.EXPECT().EnsureBot(botTemplate("Legacy Boards")).Return("bot-id", nil)
-		api.EXPECT().GetBot("bot-id", false).Return(&serverModel.Bot{UserId: "bot-id", DisplayName: "Legacy Boards"}, nil)
-
-		b := &BoardsApp{
-			server:          th.Server,
-			wsPluginAdapter: &FakePluginAdapter{},
-			servicesAPI:     api,
-			logger:          mlog.CreateConsoleTestLogger(&testing.T{}),
-		}
-
-		assert.NoError(t, b.OnConfigurationChange())
-	})
-
-	t.Run("Bot patch failure does not fail the configuration change", func(t *testing.T) {
-		th, tearDown := SetupTestHelper(t)
-		defer tearDown()
-
-		ctrl := gomock.NewController(t)
-		api := mockservicesapi.NewMockServicesAPI(ctrl)
-		api.EXPECT().GetConfig().Return(baseConfig)
-		api.EXPECT().EnsureBot(botTemplate("Legacy Boards")).Return("bot-id", nil)
-		api.EXPECT().GetBot("bot-id", false).Return(&serverModel.Bot{UserId: "bot-id", DisplayName: "Boards"}, nil)
-		api.EXPECT().PatchBot("bot-id", gomock.Any()).Return(nil, errPatchFailed)
-
-		b := &BoardsApp{
-			server:          th.Server,
-			wsPluginAdapter: &FakePluginAdapter{},
-			servicesAPI:     api,
-			logger:          mlog.CreateConsoleTestLogger(&testing.T{}),
-		}
-
-		assert.NoError(t, b.OnConfigurationChange())
-		assert.True(t, b.server.Config().LegacyMode)
+		assert.True(t, model.IsLegacyMode())
 	})
 }
 
-func botTemplate(displayName string) *serverModel.Bot {
-	bot := model.FocalboardBot()
-	bot.DisplayName = displayName
-	return bot
-}
-
-func TestSyncBotDisplayName(t *testing.T) {
-	t.Cleanup(func() { model.SetBotLegacyMode(false) })
+func TestRestoreBotDisplayName(t *testing.T) {
+	t.Cleanup(func() { model.SetLegacyMode(false) })
 
 	newApp := func(t *testing.T) (*BoardsApp, *mockservicesapi.MockServicesAPI) {
 		api := mockservicesapi.NewMockServicesAPI(gomock.NewController(t))
 		return &BoardsApp{servicesAPI: api}, api
 	}
 
-	t.Run("other EnsureBot callers keep the legacy display name", func(t *testing.T) {
+	t.Run("patches Legacy Boards to Boards", func(t *testing.T) {
 		b, api := newApp(t)
-		api.EXPECT().EnsureBot(botTemplate("Legacy Boards")).Return("bot-id", nil)
-		api.EXPECT().GetBot("bot-id", false).Return(&serverModel.Bot{DisplayName: "Legacy Boards"}, nil)
-
-		assert.NoError(t, b.syncBotDisplayName(true))
-		assert.Equal(t, "Legacy Boards", model.FocalboardBot().DisplayName)
-	})
-
-	t.Run("patches to Boards when legacy mode is off", func(t *testing.T) {
-		b, api := newApp(t)
-		api.EXPECT().EnsureBot(botTemplate("Boards")).Return("bot-id", nil)
+		api.EXPECT().EnsureBot(model.FocalboardBot()).Return("bot-id", nil)
 		api.EXPECT().GetBot("bot-id", false).Return(&serverModel.Bot{DisplayName: "Legacy Boards"}, nil)
 		api.EXPECT().PatchBot("bot-id", gomock.Any()).DoAndReturn(
 			func(_ string, patch *serverModel.BotPatch) (*serverModel.Bot, error) {
@@ -209,26 +145,51 @@ func TestSyncBotDisplayName(t *testing.T) {
 				return &serverModel.Bot{}, nil
 			})
 
-		assert.NoError(t, b.syncBotDisplayName(false))
+		assert.NoError(t, b.restoreBotDisplayName())
 	})
 
-	t.Run("skips patch when name matches", func(t *testing.T) {
+	t.Run("skips patch when name is already Boards", func(t *testing.T) {
 		b, api := newApp(t)
-		api.EXPECT().EnsureBot(botTemplate("Boards")).Return("bot-id", nil)
+		api.EXPECT().EnsureBot(model.FocalboardBot()).Return("bot-id", nil)
 		api.EXPECT().GetBot("bot-id", false).Return(&serverModel.Bot{DisplayName: "Boards"}, nil)
 
-		assert.NoError(t, b.syncBotDisplayName(false))
+		assert.NoError(t, b.restoreBotDisplayName())
 	})
 
-	t.Run("returns errors from the services API", func(t *testing.T) {
+	t.Run("skips patch for a custom name", func(t *testing.T) {
 		b, api := newApp(t)
-		api.EXPECT().EnsureBot(botTemplate("Legacy Boards")).Return("", errEnsureFailed)
-		assert.ErrorIs(t, b.syncBotDisplayName(true), errEnsureFailed)
+		api.EXPECT().EnsureBot(model.FocalboardBot()).Return("bot-id", nil)
+		api.EXPECT().GetBot("bot-id", false).Return(&serverModel.Bot{DisplayName: "Boards v2"}, nil)
+
+		assert.NoError(t, b.restoreBotDisplayName())
+	})
+
+	t.Run("bot template is Boards even in legacy mode", func(t *testing.T) {
+		model.SetLegacyMode(true)
+		b, api := newApp(t)
+		template := model.FocalboardBot()
+		assert.Equal(t, "Boards", template.DisplayName)
+		api.EXPECT().EnsureBot(template).Return("bot-id", nil)
+		api.EXPECT().GetBot("bot-id", false).Return(&serverModel.Bot{DisplayName: "Boards"}, nil)
+
+		assert.NoError(t, b.restoreBotDisplayName())
+	})
+
+	t.Run("returns wrapped errors from the services API", func(t *testing.T) {
+		b, api := newApp(t)
+		api.EXPECT().EnsureBot(model.FocalboardBot()).Return("", errEnsureFailed)
+		assert.ErrorIs(t, b.restoreBotDisplayName(), errEnsureFailed)
 
 		b, api = newApp(t)
-		api.EXPECT().EnsureBot(botTemplate("Legacy Boards")).Return("bot-id", nil)
+		api.EXPECT().EnsureBot(model.FocalboardBot()).Return("bot-id", nil)
 		api.EXPECT().GetBot("bot-id", false).Return(nil, errGetFailed)
-		assert.ErrorIs(t, b.syncBotDisplayName(true), errGetFailed)
+		assert.ErrorIs(t, b.restoreBotDisplayName(), errGetFailed)
+
+		b, api = newApp(t)
+		api.EXPECT().EnsureBot(model.FocalboardBot()).Return("bot-id", nil)
+		api.EXPECT().GetBot("bot-id", false).Return(&serverModel.Bot{DisplayName: "Legacy Boards"}, nil)
+		api.EXPECT().PatchBot("bot-id", gomock.Any()).Return(nil, errPatchFailed)
+		assert.ErrorIs(t, b.restoreBotDisplayName(), errPatchFailed)
 	})
 }
 
