@@ -11,6 +11,7 @@ import (
 
 	mmModel "github.com/mattermost/mattermost/server/public/model"
 
+	"github.com/golang/mock/gomock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -102,6 +103,102 @@ func TestWebSocketMessageHasBeenPostedDoesNotPanicOnMalformedTeamID(t *testing.T
 	require.NotPanics(t, func() {
 		th.ReceiveWebSocketMessage(webConnID, userID, websocketActionSubscribeTeam, map[string]interface{}{"teamId": 1.0})
 	})
+}
+
+func TestWebSocketMessageFromUnknownConnection(t *testing.T) {
+	webConnID := mmModel.NewId()
+	userID := mmModel.NewId()
+	teamID := mmModel.NewId()
+	boardID := mmModel.NewId()
+
+	t.Run("subscribing registers the connection and it receives board broadcasts", func(t *testing.T) {
+		th := SetupTestHelper(t)
+
+		th.SubscribeWebConnToTeam(webConnID, userID, teamID)
+
+		th.store.EXPECT().
+			GetMembersForBoard(boardID).
+			Return([]*model.BoardMember{{UserID: userID, BoardID: boardID}}, nil)
+		th.auth.EXPECT().
+			DoesUserHaveTeamAccess(userID, teamID).
+			Return(true)
+		// the cluster message is sent from a goroutine that may outlive the test
+		th.api.EXPECT().PublishPluginClusterEvent(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+		th.api.EXPECT().
+			PublishWebSocketEvent(gomock.Any(), gomock.Any(), &mmModel.WebsocketBroadcast{UserId: userID}).
+			Times(1)
+
+		th.pa.BroadcastBlockChange(teamID, &model.Block{ID: mmModel.NewId(), BoardID: boardID})
+		th.ctrl.Finish()
+	})
+
+	t.Run("does not subscribe a user without team access", func(t *testing.T) {
+		th := SetupTestHelper(t)
+
+		th.auth.EXPECT().DoesUserHaveTeamAccess(userID, teamID).Return(false)
+		th.ReceiveWebSocketMessage(webConnID, userID, websocketActionSubscribeTeam, map[string]interface{}{"teamId": teamID})
+
+		require.Empty(t, th.pa.GetListenersByTeam(teamID))
+	})
+
+	t.Run("ignores messages that are not for the plugin", func(t *testing.T) {
+		th := SetupTestHelper(t)
+
+		th.pa.WebSocketMessageHasBeenPosted(webConnID, userID, &mmModel.WebSocketRequest{Action: "user_typing"})
+
+		require.Empty(t, th.pa.listeners)
+	})
+
+	t.Run("a concurrent connect does not duplicate the listener", func(t *testing.T) {
+		th := SetupTestHelper(t)
+
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			th.pa.OnWebSocketConnect(webConnID, userID)
+		}()
+		go func() {
+			defer wg.Done()
+			th.SubscribeWebConnToTeam(webConnID, userID, teamID)
+		}()
+		wg.Wait()
+
+		pac, ok := th.pa.GetListenerByWebConnID(webConnID)
+		require.True(t, ok)
+		require.Equal(t, []*PluginAdapterClient{pac}, th.pa.GetListenersByUserID(userID))
+		require.Equal(t, []*PluginAdapterClient{pac}, th.pa.GetListenersByTeam(teamID))
+	})
+}
+
+func TestMessageReactivatesConnectionAfterLateDisconnect(t *testing.T) {
+	th := SetupTestHelper(t)
+
+	webConnID := mmModel.NewId()
+	userID := mmModel.NewId()
+	teamID := mmModel.NewId()
+
+	// the client reconnects with the same ID before the old socket's disconnect arrives
+	th.pa.OnWebSocketConnect(webConnID, userID)
+	th.SubscribeWebConnToTeam(webConnID, userID, teamID)
+	th.pa.OnWebSocketDisconnect(webConnID, userID)
+	require.Empty(t, th.pa.getUserIDsForTeam(teamID))
+
+	th.pa.WebSocketMessageHasBeenPosted(webConnID, userID, &mmModel.WebSocketRequest{Action: "ping"})
+
+	th.auth.EXPECT().DoesUserHaveTeamAccess(userID, teamID).Return(true)
+	require.Equal(t, []string{userID}, th.pa.getUserIDsForTeam(teamID))
+}
+
+func TestBroadcastPluginStarted(t *testing.T) {
+	th := SetupTestHelper(t)
+
+	th.api.EXPECT().
+		PublishWebSocketEvent(websocketActionPluginStarted, gomock.Any(), &mmModel.WebsocketBroadcast{}).
+		Times(1)
+
+	th.pa.BroadcastPluginStarted()
+	th.ctrl.Finish()
 }
 
 func TestPluginAdapterTeamSubscription(t *testing.T) {
