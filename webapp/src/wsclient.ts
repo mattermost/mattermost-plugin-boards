@@ -601,6 +601,10 @@ class WSClient {
     pluginStartedHandler(): void {
         clearTimeout(this.pluginStartedTimeout)
         this.pluginStartedTimeout = setTimeout(() => {
+            // The host's own reconnect resubscribes once the websocket is back
+            if (this.client?.conn?.readyState !== WebSocket.OPEN) {
+                return
+            }
             Utils.log('Boards plugin started, resubscribing')
             this.onPluginReconnect?.()
         }, pluginStartedMinDelay + (Math.random() * pluginStartedMaxJitter))

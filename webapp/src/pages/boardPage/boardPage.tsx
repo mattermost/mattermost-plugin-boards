@@ -70,6 +70,17 @@ type Props = {
     new?: boolean
 }
 
+const applyBlockUpdates = (boardId: string, blocks: Block[], updates: Map<string, Block>): Block[] => {
+    const merged = new Map(blocks.map((b) => [b.id, b]))
+    updates.forEach((update) => {
+        const block = merged.get(update.id)
+        if (update.boardId === boardId && (!block || update.updateAt >= block.updateAt)) {
+            merged.set(update.id, update)
+        }
+    })
+    return Array.from(merged.values()).filter((b) => !b.deleteAt)
+}
+
 const BoardPage = (props: Props): React.JSX.Element => {
     const intl = useIntl()
     const activeBoardId = useAppSelector(getCurrentBoardId)
@@ -123,8 +134,12 @@ const BoardPage = (props: Props): React.JSX.Element => {
     }, [props.readonly])
 
     useWebsockets(teamId, (wsClient) => {
+        // Block updates received while a reload is in flight, which its response may predate
+        let updatesDuringReload: Map<string, Block> | null = null
+
         const incrementalBlockUpdate = (_: WSClient, blocks: Block[]) => {
             const teamBlocks = blocks
+            blocks.forEach((b: Block) => updatesDuringReload?.set(b.id, b))
 
             batch(() => {
                 dispatch(updateViews(teamBlocks.filter((b: Block) => b.type === 'view' || b.deleteAt !== 0) as BoardView[]))
@@ -175,17 +190,26 @@ const BoardPage = (props: Props): React.JSX.Element => {
             }
         }
 
-        let isCurrent = true
         const reloadBlocks = async (boardId: string) => {
-            try {
-                const blocks = await octoClient.getAllBlocks(boardId)
+            const updates = new Map<string, Block>()
+            updatesDuringReload = updates
 
-                // getAllBlocks returns an empty list on failure, which would clear the board
-                if (isCurrent && blocks.length > 0) {
-                    dispatch(loadBoardData.fulfilled({blocks}, '', boardId))
-                }
+            let blocks: Block[] = []
+            try {
+                blocks = await octoClient.getAllBlocks(boardId)
             } catch (e) {
                 Utils.logError(`Failed to reload board ${boardId} after reconnecting: ${e}`)
+            }
+
+            // A newer reload started, or the user moved to another board
+            if (updatesDuringReload !== updates) {
+                return
+            }
+            updatesDuringReload = null
+
+            // getAllBlocks returns an empty list on failure, which would clear the board
+            if (blocks.length > 0) {
+                dispatch(loadBoardData.fulfilled({blocks: applyBlockUpdates(boardId, blocks, updates)}, '', boardId))
             }
         }
 
@@ -216,7 +240,7 @@ const BoardPage = (props: Props): React.JSX.Element => {
 
         return () => {
             Utils.log('useWebsocket cleanup')
-            isCurrent = false
+            updatesDuringReload = null
             wsClient.removeOnChange(incrementalBlockUpdate, 'block')
             wsClient.removeOnChange(incrementalBoardUpdate, 'board')
             wsClient.removeOnChange(incrementalBoardMemberUpdate, 'boardMembers')

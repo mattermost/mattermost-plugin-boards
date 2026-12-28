@@ -8,14 +8,16 @@ describe('WSClient pluginStartedHandler', () => {
     const sendMessage = jest.fn()
     const onReconnect = jest.fn()
     let client: WSClient
+    let conn: {readyState: number}
 
     beforeEach(() => {
         jest.useFakeTimers()
         jest.clearAllMocks()
 
+        conn = {readyState: WebSocket.OPEN}
         client = new WSClient()
         client.initPlugin('focalboard', '1.0.0', {
-            conn: {readyState: WebSocket.OPEN},
+            conn,
             sendMessage,
             addFirstConnectListener: jest.fn(),
             addReconnectListener: jest.fn(),
@@ -52,5 +54,18 @@ describe('WSClient pluginStartedHandler', () => {
         jest.advanceTimersByTime(5000)
         expect(sendMessage).toHaveBeenCalledTimes(1)
         expect(onReconnect).toHaveBeenCalledTimes(1)
+    })
+
+    test('leaves recovery to the host if the websocket closed during the delay', () => {
+        const onStateChange = jest.fn()
+        client.addOnStateChange(onStateChange)
+
+        client.pluginStartedHandler()
+        conn.readyState = WebSocket.CLOSED
+        jest.advanceTimersByTime(5000)
+
+        expect(sendMessage).not.toHaveBeenCalled()
+        expect(onStateChange).not.toHaveBeenCalled()
+        expect(onReconnect).not.toHaveBeenCalled()
     })
 })

@@ -375,8 +375,13 @@ describe('pages/boardPage', () => {
             const {store} = renderBoardPage(history)
 
             let reconnect = () => {}
+            let updateBlocks: (client: WSClient, blocks: Block[]) => void = () => {}
             const client = {
-                addOnChange: jest.fn(),
+                addOnChange: (handler: typeof updateBlocks, type: string) => {
+                    if (type === 'block') {
+                        updateBlocks = handler
+                    }
+                },
                 removeOnChange: jest.fn(),
                 addOnReconnect: (handler: () => void) => {
                     reconnect = handler
@@ -387,7 +392,12 @@ describe('pages/boardPage', () => {
             } as unknown as WSClient
             const subscribe = mocked(useWebsockets).mock.calls[0][1]
             const cleanup = subscribe(client)
-            return {store, cleanup, reconnect: () => reconnect()}
+            return {
+                store,
+                cleanup,
+                reconnect: () => reconnect(),
+                receive: (...blocks: Block[]) => updateBlocks(client, blocks),
+            }
         }
 
         const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
@@ -411,6 +421,48 @@ describe('pages/boardPage', () => {
 
             expect(mockedOctoClient.getAllBlocks).toHaveBeenCalledWith('board-id')
             expect(store.getActions().map((a) => a.type)).not.toContain(reloadAction.type)
+        })
+
+        test('keeps block updates received while the reload is in flight', async () => {
+            const card = (id: string, updateAt: number, extra = {}) => (
+                {id, type: 'card', boardId: 'board-id', title: `${id} v${updateAt}`, updateAt, deleteAt: 0, fields: {}, ...extra} as unknown as Block
+            )
+            let respond: (blocks: Block[]) => void = () => {}
+            mockedOctoClient.getAllBlocks.mockReturnValue(new Promise((resolve) => {
+                respond = resolve
+            }))
+            const {store, reconnect, receive} = renderAndSubscribe()
+
+            receive(card('before-reload', 1))
+            reconnect()
+            receive(card('edited', 20), card('deleted', 20, {deleteAt: 20}), card('older-than-snapshot', 5))
+            receive(card('created', 20), card('other-board', 20, {boardId: 'other-board-id'}))
+            respond([card('untouched', 10), card('edited', 10), card('deleted', 10), card('older-than-snapshot', 10)])
+            await flush()
+
+            const reload = store.getActions().find((a) => a.type === reloadAction.type)
+            expect(reload.payload.blocks.map((b: Block) => b.title)).toEqual([
+                'untouched v10',
+                'edited v20',
+                'older-than-snapshot v10',
+                'created v20',
+            ])
+        })
+
+        test('uses only the latest reload when reconnecting twice', async () => {
+            const responses: Array<(blocks: Block[]) => void> = []
+            mockedOctoClient.getAllBlocks.mockImplementation(() => new Promise((resolve) => {
+                responses.push(resolve)
+            }))
+            const {store, reconnect} = renderAndSubscribe()
+
+            reconnect()
+            reconnect()
+            responses[1](reloadedBlocks)
+            responses[0]([{id: 'stale', type: 'card'}] as Block[])
+            await flush()
+
+            expect(store.getActions().filter((a) => a.type === reloadAction.type)).toEqual([reloadAction])
         })
 
         test('drops the reload if the user moved to another board', async () => {
