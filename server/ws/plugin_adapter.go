@@ -40,6 +40,7 @@ type PluginAdapterInterface interface {
 	BroadcastBlockDelete(teamID, blockID, parentID string)
 	BroadcastSubscriptionChange(teamID string, subscription *model.Subscription)
 	BroadcastCardLimitTimestampChange(cardLimitTimestamp int64)
+	BroadcastPluginStarted()
 	HandleClusterEvent(ev mmModel.PluginClusterEvent)
 }
 
@@ -111,12 +112,27 @@ func (pa *PluginAdapter) GetListenersByBlock(blockID string) []*PluginAdapterCli
 	return pa.listenersByBlock[blockID]
 }
 
-func (pa *PluginAdapter) addListener(pac *PluginAdapterClient) {
+// getOrAddListener is atomic because the connect and message hooks can
+// run concurrently for the same connection.
+func (pa *PluginAdapter) getOrAddListener(webConnID, userID string) (pac *PluginAdapterClient, existed bool) {
 	pa.listenersMU.Lock()
 	defer pa.listenersMU.Unlock()
 
-	pa.listeners[pac.webConnID] = pac
-	pa.listenersByUserID[pac.userID] = append(pa.listenersByUserID[pac.userID], pac)
+	if existingPAC, ok := pa.listeners[webConnID]; ok {
+		return existingPAC, true
+	}
+
+	pac = &PluginAdapterClient{
+		inactiveAt: 0,
+		webConnID:  webConnID,
+		userID:     userID,
+		teams:      []string{},
+		blocks:     []string{},
+	}
+	pa.listeners[webConnID] = pac
+	pa.listenersByUserID[userID] = append(pa.listenersByUserID[userID], pac)
+
+	return pac, false
 }
 
 func (pa *PluginAdapter) removeListener(pac *PluginAdapterClient) {
@@ -281,24 +297,16 @@ func (pa *PluginAdapter) unsubscribeListenerFromBlocks(pac *PluginAdapterClient,
 }
 
 func (pa *PluginAdapter) OnWebSocketConnect(webConnID, userID string) {
-	if existingPAC, ok := pa.GetListenerByWebConnID(webConnID); ok {
-		pa.logger.Debug("inactive connection found for webconn, reusing",
+	pac, existed := pa.getOrAddListener(webConnID, userID)
+	if existed {
+		pa.logger.Debug("existing connection found for webconn, reusing",
 			mlog.String("webConnID", webConnID),
 			mlog.String("userID", userID),
 		)
-		atomic.StoreInt64(&existingPAC.inactiveAt, 0)
+		atomic.StoreInt64(&pac.inactiveAt, 0)
 		return
 	}
 
-	newPAC := &PluginAdapterClient{
-		inactiveAt: 0,
-		webConnID:  webConnID,
-		userID:     userID,
-		teams:      []string{},
-		blocks:     []string{},
-	}
-
-	pa.addListener(newPAC)
 	pa.removeExpiredForUserID(userID)
 }
 
@@ -367,14 +375,10 @@ func (pa *PluginAdapter) WebSocketMessageHasBeenPosted(webConnID, userID string,
 		}
 	}()
 
-	pac, ok := pa.GetListenerByWebConnID(webConnID)
-	if !ok {
-		pa.logger.Debug("received a message for an unregistered webconn",
-			mlog.String("webConnID", webConnID),
-			mlog.String("userID", userID),
-			mlog.String("action", req.Action),
-		)
-		return
+	// Core reuses the ID on a quick reconnect and may run the old socket's
+	// disconnect hook last. Any message, including pings, proves it's alive.
+	if pac, ok := pa.GetListenerByWebConnID(webConnID); ok {
+		atomic.StoreInt64(&pac.inactiveAt, 0)
 	}
 
 	// only process messages using the plugin actions
@@ -391,6 +395,18 @@ func (pa *PluginAdapter) WebSocketMessageHasBeenPosted(webConnID, userID string,
 			mlog.Err(err),
 		)
 		return
+	}
+
+	// connections opened before the plugin (re)started never triggered
+	// OnWebSocketConnect on this instance, so register them here
+	pac, existed := pa.getOrAddListener(webConnID, userID)
+	if !existed {
+		pa.logger.Debug("registering unknown webconn from message",
+			mlog.String("webConnID", webConnID),
+			mlog.String("userID", userID),
+			mlog.String("action", req.Action),
+		)
+		pa.removeExpiredForUserID(userID)
 	}
 
 	switch command.Action {
@@ -437,6 +453,12 @@ func (pa *PluginAdapter) sendMessageToAll(event string, payload map[string]inter
 
 func (pa *PluginAdapter) BroadcastConfigChange(pluginConfig model.ClientConfig) {
 	pa.sendMessageToAll(websocketActionUpdateConfig, utils.StructToMap(pluginConfig))
+}
+
+// BroadcastPluginStarted tells clients to resubscribe, as subscriptions
+// don't survive a restart and core doesn't notify clients after a crash.
+func (pa *PluginAdapter) BroadcastPluginStarted() {
+	pa.sendMessageToAll(websocketActionPluginStarted, map[string]interface{}{"action": websocketActionPluginStarted})
 }
 
 // sendUserMessageSkipCluster sends the message to specific users.

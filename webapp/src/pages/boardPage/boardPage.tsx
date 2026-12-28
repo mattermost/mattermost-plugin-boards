@@ -175,9 +175,26 @@ const BoardPage = (props: Props): React.JSX.Element => {
             }
         }
 
+        let isCurrent = true
+        const reloadBlocks = async (boardId: string) => {
+            try {
+                const blocks = await octoClient.getAllBlocks(boardId)
+
+                // getAllBlocks returns an empty list on failure, which would clear the board
+                if (isCurrent && blocks.length > 0) {
+                    dispatch(loadBoardData.fulfilled({blocks}, '', boardId))
+                }
+            } catch (e) {
+                Utils.logError(`Failed to reload board ${boardId} after reconnecting: ${e}`)
+            }
+        }
+
         const dispatchLoadAction = () => {
             if (!match.params.boardId) return
             dispatch(loadAction(match.params.boardId))
+            if (!props.readonly) {
+                reloadBlocks(match.params.boardId)
+            }
         }
 
         Utils.log('useWEbsocket adding onChange handler')
@@ -199,6 +216,7 @@ const BoardPage = (props: Props): React.JSX.Element => {
 
         return () => {
             Utils.log('useWebsocket cleanup')
+            isCurrent = false
             wsClient.removeOnChange(incrementalBlockUpdate, 'block')
             wsClient.removeOnChange(incrementalBoardUpdate, 'board')
             wsClient.removeOnChange(incrementalBoardMemberUpdate, 'boardMembers')

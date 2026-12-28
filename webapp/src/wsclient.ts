@@ -47,6 +47,13 @@ export const ACTION_UPDATE_BOARD_CATEGORY = 'UPDATE_BOARD_CATEGORY'
 export const ACTION_UPDATE_SUBSCRIPTION = 'UPDATE_SUBSCRIPTION'
 export const ACTION_UPDATE_CARD_LIMIT_TIMESTAMP = 'UPDATE_CARD_LIMIT_TIMESTAMP'
 export const ACTION_REORDER_CATEGORIES = 'REORDER_CATEGORIES'
+export const ACTION_PLUGIN_STARTED = 'PLUGIN_STARTED'
+
+// The server only accepts messages once activation finishes, shortly after the event
+const pluginStartedMinDelay = 1000
+
+// Spreads the requests of all connected clients after a restart
+const pluginStartedMaxJitter = 4000
 
 type WSSubscriptionMsg = {
     action?: string
@@ -132,6 +139,7 @@ class WSClient {
     private reopenMaxRetries = 10
     private updatedData: UpdatedData = {Blocks: [], Categories: [], BoardCategories: [], Boards: [], BoardMembers: [], CategoryOrder: []}
     private updateTimeout?: NodeJS.Timeout
+    private pluginStartedTimeout?: NodeJS.Timeout
     private subscriptions: Subscriptions = {Teams: {}}
 
     private logged = false
@@ -587,6 +595,15 @@ class WSClient {
                 }, 1000)
             }
         }
+    }
+
+    // In HA every node sends this event, so only the last one triggers a reconnect
+    pluginStartedHandler(): void {
+        clearTimeout(this.pluginStartedTimeout)
+        this.pluginStartedTimeout = setTimeout(() => {
+            Utils.log('Boards plugin started, resubscribing')
+            this.onPluginReconnect?.()
+        }, pluginStartedMinDelay + (Math.random() * pluginStartedMaxJitter))
     }
 
     authenticate(token: string): void {

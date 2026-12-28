@@ -176,6 +176,8 @@ func (b *BoardsApp) Start() error {
 		b.logger.Warn("Unable to update the Boards bot display name", mlog.Err(err))
 	}
 
+	b.wsPluginAdapter.BroadcastPluginStarted()
+
 	b.logger.Info("Boards product successfully started.")
 
 	return nil

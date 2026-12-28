@@ -23,6 +23,9 @@ import octoClient from '../../octoClient'
 import {UserSettings} from '../../userSettings'
 import {ErrorId} from '../../errors'
 import {BoardMember} from '../../blocks/board'
+import {Block} from '../../blocks/block'
+import {useWebsockets} from '../../hooks/websockets'
+import {WSClient} from '../../wsclient'
 
 import BoardPage from './boardPage'
 
@@ -40,6 +43,7 @@ const mockInitialLoadFn = jest.fn()
 jest.mock('../../store/initialLoad', () => {
     const loadBoardData = (...args: any[]) => mockLoadBoardDataFn(...args)
     loadBoardData.rejected = {type: 'initialLoad/loadBoardData/rejected'}
+    loadBoardData.fulfilled = (payload: any) => ({type: 'initialLoad/loadBoardData/fulfilled', payload})
     const initialLoad = (...args: any[]) => mockInitialLoadFn(...args)
     const initialReadOnlyLoad = jest.fn(() => async () => ({}))
     return {loadBoardData, initialLoad, initialReadOnlyLoad}
@@ -359,6 +363,66 @@ describe('pages/boardPage', () => {
         expect(store.getActions()).not.toContainEqual(
             {type: 'globalError/setGlobalError', payload: ErrorId.BoardNotFound},
         )
+    })
+
+    describe('websocket reconnect', () => {
+        const reloadedBlocks = [{id: 'card-1', type: 'card'}] as Block[]
+        const reloadAction = {type: 'initialLoad/loadBoardData/fulfilled', payload: {blocks: reloadedBlocks}}
+
+        const renderAndSubscribe = () => {
+            const history = createMemoryHistory()
+            history.push('/team/team-id/board-id')
+            const {store} = renderBoardPage(history)
+
+            let reconnect = () => {}
+            const client = {
+                addOnChange: jest.fn(),
+                removeOnChange: jest.fn(),
+                addOnReconnect: (handler: () => void) => {
+                    reconnect = handler
+                },
+                removeOnReconnect: jest.fn(),
+                setOnFollowBlock: jest.fn(),
+                setOnUnfollowBlock: jest.fn(),
+            } as unknown as WSClient
+            const subscribe = mocked(useWebsockets).mock.calls[0][1]
+            const cleanup = subscribe(client)
+            return {store, cleanup, reconnect: () => reconnect()}
+        }
+
+        const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+        test('reloads the cards of the open board', async () => {
+            mockedOctoClient.getAllBlocks.mockResolvedValue(reloadedBlocks)
+            const {store, reconnect} = renderAndSubscribe()
+
+            reconnect()
+
+            await waitFor(() => expect(store.getActions()).toContainEqual(reloadAction))
+            expect(mockedOctoClient.getAllBlocks).toHaveBeenCalledWith('board-id')
+        })
+
+        test('keeps the current cards if the reload returns nothing', async () => {
+            mockedOctoClient.getAllBlocks.mockResolvedValue([])
+            const {store, reconnect} = renderAndSubscribe()
+
+            reconnect()
+            await flush()
+
+            expect(mockedOctoClient.getAllBlocks).toHaveBeenCalledWith('board-id')
+            expect(store.getActions().map((a) => a.type)).not.toContain(reloadAction.type)
+        })
+
+        test('drops the reload if the user moved to another board', async () => {
+            mockedOctoClient.getAllBlocks.mockResolvedValue(reloadedBlocks)
+            const {store, reconnect, cleanup} = renderAndSubscribe()
+
+            reconnect()
+            cleanup()
+            await flush()
+
+            expect(store.getActions().map((a) => a.type)).not.toContain(reloadAction.type)
+        })
     })
 
     test('a 401 from the board probe is a not-logged-in error and does not attempt to join', async () => {
