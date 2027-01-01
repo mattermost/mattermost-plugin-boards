@@ -399,6 +399,13 @@ func (a *API) handleUploadFile(w http.ResponseWriter, r *http.Request) {
 		a.errorResponse(w, r, model.NewErrBadRequest(err.Error()))
 		return
 	}
+	defer func() {
+		if r.MultipartForm != nil {
+			if removeErr := r.MultipartForm.RemoveAll(); removeErr != nil {
+				a.logger.Warn("Failed to remove temporary multipart files", mlog.Err(removeErr))
+			}
+		}
+	}()
 	defer file.Close()
 
 	auditRec := a.makeAuditRecord(r, "uploadFile", audit.Fail)

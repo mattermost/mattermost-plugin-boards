@@ -11,6 +11,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 
 	"github.com/golang/mock/gomock"
@@ -130,5 +131,40 @@ func TestHandleUploadFile(t *testing.T) {
 		require.NoError(t, json.NewDecoder(res.Body).Decode(&resp))
 		require.NotEmpty(t, resp.FileID)
 		filesBackend.AssertNumberOfCalls(t, "WriteFile", 1)
+	})
+
+	t.Run("removes multipart temp files after a large upload", func(t *testing.T) {
+		tempDir := t.TempDir()
+		t.Setenv("TMPDIR", tempDir)
+		t.Setenv("TMP", tempDir)
+
+		api, store, filesBackend := setup(t)
+		store.EXPECT().SaveFileInfo(gomock.Any()).Return(nil)
+
+		var tempFileCount int
+		var readDirErr error
+		filesBackend.On("WriteFile", mock.Anything, mock.Anything).Return(
+			func(r io.Reader, _ string) int64 {
+				entries, err := os.ReadDir(tempDir)
+				readDirErr = err
+				tempFileCount = len(entries)
+				n, _ := io.Copy(io.Discard, r)
+				return n
+			},
+			func(io.Reader, string) error { return nil },
+		).Once()
+
+		w := httptest.NewRecorder()
+		api.handleUploadFile(w, uploadRequest(t, make([]byte, 33<<20)))
+
+		res := w.Result()
+		defer res.Body.Close()
+		require.Equal(t, http.StatusOK, res.StatusCode)
+		require.NoError(t, readDirErr)
+		require.Equal(t, 1, tempFileCount)
+
+		entries, err := os.ReadDir(tempDir)
+		require.NoError(t, err)
+		require.Empty(t, entries)
 	})
 }
