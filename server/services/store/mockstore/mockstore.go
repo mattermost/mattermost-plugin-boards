@@ -630,6 +630,36 @@ func (mr *MockStoreMockRecorder) GetBoardsComplianceHistory(opts interface{}) *g
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetBoardsComplianceHistory", reflect.TypeOf((*MockStore)(nil).GetBoardsComplianceHistory), opts)
 }
 
+// GetBoardMemberUserCount mocks base method.
+func (m *MockStore) GetBoardMemberUserCount() (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetBoardMemberUserCount")
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetBoardMemberUserCount indicates an expected call of GetBoardMemberUserCount.
+func (mr *MockStoreMockRecorder) GetBoardMemberUserCount() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetBoardMemberUserCount", reflect.TypeOf((*MockStore)(nil).GetBoardMemberUserCount))
+}
+
+// GetBoardsActiveUsers mocks base method.
+func (m *MockStore) GetBoardsActiveUsers() (*model.BoardsActiveUsers, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetBoardsActiveUsers")
+	ret0, _ := ret[0].(*model.BoardsActiveUsers)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetBoardsActiveUsers indicates an expected call of GetBoardsActiveUsers.
+func (mr *MockStoreMockRecorder) GetBoardsActiveUsers() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetBoardsActiveUsers", reflect.TypeOf((*MockStore)(nil).GetBoardsActiveUsers))
+}
+
 // GetBoardsForCompliance mocks base method.
 func (m *MockStore) GetBoardsForCompliance(opts model.QueryBoardsForComplianceOptions) ([]*model.Board, bool, error) {
 	m.ctrl.T.Helper()

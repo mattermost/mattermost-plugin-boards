@@ -69,6 +69,10 @@ type Store interface {
 	GetUserPreferences(userID string) (mmModel.Preferences, error)
 
 	GetActiveUserCount(updatedSecondsAgo int64) (int, error)
+	// @withTransaction
+	GetBoardMemberUserCount() (int64, error)
+	// @withTransaction
+	GetBoardsActiveUsers() (*model.BoardsActiveUsers, error)
 
 	UpsertSharing(sharing model.Sharing) error
 	GetSharing(rootID string) (*model.Sharing, error)
