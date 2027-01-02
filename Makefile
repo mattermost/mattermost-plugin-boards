@@ -42,6 +42,11 @@ export GO111MODULE=on
 
 ASSETS_DIR ?= assets
 
+# Strip debug symbols unless MM_DEBUG is true or 1.
+ifeq ($(filter true 1,$(MM_DEBUG)),)
+	LDFLAGS += -s -w
+endif
+
 RACE = -race
 
 ## Define the default target (make all)

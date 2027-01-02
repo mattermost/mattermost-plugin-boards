@@ -9,10 +9,12 @@ FIPS_IMAGE ?= cgr.dev/mattermost.com/go-msft-fips:1.26.10.1-dev@sha256:3d2491247
 BUNDLE_NAME_FIPS ?= $(BUNDLE_NAME)
 FIPS_BIN := server/dist-fips/plugin-linux-amd64-fips
 
-# Empty by default. Inheriting the plugin's release LDFLAGS (`-ldflags="-s -w"`)
-# would strip the symbol table, and verify-fips below needs symbols intact
-# for `go tool nm` to find the OpenSSL integration.
+# Raw linker flags, appended inside the -ldflags string in server-fips. A second
+# -ldflags argument would override the first and drop the build metadata.
 FIPS_GO_BUILD_LDFLAGS ?=
+ifeq ($(filter true 1,$(MM_DEBUG)),)
+	FIPS_GO_BUILD_LDFLAGS += -s -w
+endif
 
 # GO_BUILD_* are Make-substituted into the single-quoted inner script.
 # Env-var passing (`-e VAR=...`) doesn't survive a second pass of word
@@ -33,20 +35,22 @@ server-fips: templates-archive
 	  $(FIPS_IMAGE) \
 	  /bin/sh -c 'CGO_ENABLED=1 GOOS=linux GOARCH=amd64 \
 	    go build -trimpath -buildvcs=false \
-	    -ldflags "-X github.com/mattermost/focalboard/server/model.BuildNumber=$${BUILD_NUMBER} -X github.com/mattermost/focalboard/server/model.BuildDate=$${BUILD_DATE} -X github.com/mattermost/focalboard/server/model.BuildHash=$${BUILD_HASH} -X github.com/mattermost/focalboard/server/model.Edition=plugin" \
-	    $(GO_BUILD_GCFLAGS) $(FIPS_GO_BUILD_LDFLAGS) \
+	    -ldflags "-X github.com/mattermost/focalboard/server/model.BuildNumber=$${BUILD_NUMBER} -X github.com/mattermost/focalboard/server/model.BuildDate=$${BUILD_DATE} -X github.com/mattermost/focalboard/server/model.BuildHash=$${BUILD_HASH} -X github.com/mattermost/focalboard/server/model.Edition=plugin $(FIPS_GO_BUILD_LDFLAGS)" \
+	    $(GO_BUILD_GCFLAGS) \
 	    -tags requirefips \
 	    -o dist-fips/plugin-linux-amd64-fips'
 
 # Mirrors mattermost-server/build/release.mk. Each check is its own recipe
 # line so a failure exits with the right status; joined with `; \`, only
 # the last command's exit propagates and a failed check would be masked.
+# Uses `strings` because `go tool nm` finds nothing in stripped binaries.
 .PHONY: verify-fips
 verify-fips:
 	@test -f $(FIPS_BIN) || (echo "verify-fips: $(FIPS_BIN) not built" && exit 1)
 	$(GO) version -m $(FIPS_BIN) | grep -q "GOEXPERIMENT=systemcrypto" || (echo "ERROR: missing GOEXPERIMENT=systemcrypto" && exit 1)
 	$(GO) version -m $(FIPS_BIN) | grep "\-tags" | grep -q "requirefips" || (echo "ERROR: missing -tags=requirefips" && exit 1)
-	$(GO) tool nm $(FIPS_BIN) | grep -qE "func_go_openssl_OpenSSL_version|_mkcgo_OpenSSL_version" || (echo "ERROR: missing OpenSSL integration" && exit 1)
+	@command -v strings >/dev/null || (echo "ERROR: 'strings' not found; install binutils" && exit 1)
+	strings $(FIPS_BIN) | grep -qE "func_go_openssl_OpenSSL_version|_mkcgo_OpenSSL_version" || (echo "ERROR: missing OpenSSL integration" && exit 1)
 	@echo "verify-fips: OK"
 
 # Depends on verify-fips so a direct `make bundle-fips` can't package an
