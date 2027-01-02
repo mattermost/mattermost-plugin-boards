@@ -43,6 +43,8 @@ Set the following environment variables to true before running `make dist`-
 
 1. MM_DEBUG
 
+This also keeps the debug symbols that release builds strip, which `dlv` needs.
+
 ### Deploying with Local Mode
 
 If your Mattermost server is running locally, you can
